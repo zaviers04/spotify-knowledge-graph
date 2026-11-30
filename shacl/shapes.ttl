@@ -34,6 +34,7 @@ spotify-sh:DatasetShape
     sh:property [
         sh:path dcterms:creator ;
         sh:nodeKind sh:IRI ;
+        sh:class foaf:Agent ;
         sh:message "Dataset creators must be identified by an IRI (foaf:Agent)." ;
     ] ;
     sh:property [
@@ -330,7 +331,6 @@ spotify-sh:ChartEntryShape
         [ sh:property [ sh:path spotify:rank ; sh:minCount 1 ] ]
         [ sh:property [ sh:path spotify:chartRegion ; sh:minCount 1 ] ]
         [ sh:property [ sh:path spotify:positionChange ; sh:minCount 1 ] ]
-        [ sh:property [ sh:path spotify:trend ; sh:minCount 1 ] ]
     ) ; #this is just to prevent empty entries
     sh:property [
         sh:path spotify:chartName ;
