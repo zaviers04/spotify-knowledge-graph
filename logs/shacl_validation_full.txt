@@ -1,0 +1,7 @@
+SHACL VALIDATION-ONLY RUN
+Rows processed: 899,702
+Rows included in validation: 899,702
+Chunks validated: 180
+
+Conforms: True
+All processed chunks passed SHACL validation.

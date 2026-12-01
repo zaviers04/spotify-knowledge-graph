@@ -6,6 +6,7 @@ import logging
 import re
 import sys
 import time
+from contextlib import nullcontext
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -483,6 +484,11 @@ def main() -> None:
     parser.add_argument("--chunk-size", type=int, default=5000, help="Rows processed per chunk (default: 5000).")
     parser.add_argument("--limit", type=int, default=None, help="Optional total row limit.")
     parser.add_argument("--validate-limit", type=int, default=10000, help="Rows to validate with pySHACL (default: 10000).")
+    parser.add_argument(
+        "--validate-only",
+        action="store_true",
+        help="Validate every CSV chunk against SHACL without writing or modifying the RDF output.",
+    )
     args = parser.parse_args()
 
     issues = setup_issues_logger(args.issues_log)
@@ -503,13 +509,20 @@ def main() -> None:
     total_rows = 0
     total_triples = 0
     validated_rows = 0
+    validated_chunks = 0
+    validation_failures: List[str] = []
     last_report = "Conforms: True\n"
 
     reader = pd.read_csv(args.input, chunksize=args.chunk_size, nrows=args.limit, low_memory=False)
 
-    with open_output(args.output) as out_f:
+    output_context = nullcontext(None) if args.validate_only else open_output(args.output)
+    with output_context as out_f:
         for chunk_idx, chunk_df in enumerate(reader):
-            should_validate = args.validate_limit < 0 or validated_rows < args.validate_limit
+            should_validate = (
+                args.validate_only
+                or args.validate_limit < 0
+                or validated_rows < args.validate_limit
+            )
 
             out_lines, val_lines = process_chunk(
                 chunk_df=chunk_df,
@@ -535,13 +548,29 @@ def main() -> None:
                 )
                 last_report = report_text
                 validated_rows += len(chunk_df)
+                validated_chunks += 1
                 if not conforms:
-                    args.report_out.write_text(report_text, encoding="utf-8")
-                    print(f"SHACL VALIDATION FAILED at chunk {chunk_idx + 1}!", file=sys.stderr, flush=True)
-                    print(report_text, file=sys.stderr, flush=True)
-                    sys.exit(1)
+                    failure = (
+                        f"SHACL VALIDATION FAILED at chunk {chunk_idx + 1} "
+                        f"(source rows {total_rows + 1}-{total_rows + len(chunk_df)}):\n"
+                        f"{report_text}"
+                    )
+                    if args.validate_only:
+                        # Continue so the final report covers every chunk.
+                        validation_failures.append(failure)
+                        print(
+                            f"SHACL validation failed at chunk {chunk_idx + 1}; continuing.",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                    else:
+                        args.report_out.write_text(report_text, encoding="utf-8")
+                        print(f"SHACL VALIDATION FAILED at chunk {chunk_idx + 1}!", file=sys.stderr, flush=True)
+                        print(report_text, file=sys.stderr, flush=True)
+                        sys.exit(1)
 
-            out_f.write("".join(out_lines).encode("utf-8"))
+            if out_f is not None:
+                out_f.write("".join(out_lines).encode("utf-8"))
 
             total_rows += len(chunk_df)
             total_triples += len(out_lines)
@@ -554,12 +583,43 @@ def main() -> None:
                     flush=True,
                 )
 
-    args.report_out.write_text(
-        f"Validated {validated_rows:,} rows ({total_rows:,} total rows converted).\n\n{last_report}",
-        encoding="utf-8",
-    )
+    if args.validate_only:
+        report_parts = [
+            "SHACL VALIDATION-ONLY RUN",
+            f"Rows processed: {total_rows:,}",
+            f"Rows included in validation: {validated_rows:,}",
+            f"Chunks validated: {validated_chunks:,}",
+            "",
+        ]
+        if validation_failures:
+            report_parts.append("Conforms: False")
+            report_parts.append(
+                f"Failed chunks: {len(validation_failures):,} of {validated_chunks:,}"
+            )
+            report_parts.append("")
+            report_parts.extend(validation_failures)
+        else:
+            report_parts.append("Conforms: True")
+            report_parts.append("All processed chunks passed SHACL validation.")
+        args.report_out.write_text("\n".join(report_parts) + "\n", encoding="utf-8")
+    else:
+        args.report_out.write_text(
+            f"Validated {validated_rows:,} rows ({total_rows:,} total rows converted).\n\n{last_report}",
+            encoding="utf-8",
+        )
     elapsed = time.time() - start_time
-    print(f"Done in {elapsed:.1f}s! Wrote {total_triples:,} triples from {total_rows:,} rows to {args.output}.", flush=True)
+    if args.validate_only:
+        result = "PASSED" if not validation_failures else "FAILED"
+        print(
+            f"Validation-only run {result} in {elapsed:.1f}s. "
+            f"Validated {validated_rows:,} rows across {validated_chunks:,} chunks. "
+            f"Report: {args.report_out}",
+            flush=True,
+        )
+        if validation_failures:
+            sys.exit(1)
+    else:
+        print(f"Done in {elapsed:.1f}s! Wrote {total_triples:,} triples from {total_rows:,} rows to {args.output}.", flush=True)
 
 
 if __name__ == "__main__":
