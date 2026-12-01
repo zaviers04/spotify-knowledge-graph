@@ -40,6 +40,7 @@ The project namespace is:
 | [`shacl/shapes.ttl`](shacl/shapes.ttl) | SHACL shapes defining the Linked Data Application Profile |
 | [`src/pipeline.py`](src/pipeline.py) | Python pipeline for RDF conversion and SHACL validation |
 | [`requirements.txt`](requirements.txt) | Python dependencies |
+| [`logs/shacl_validation_full.txt`](logs/shacl_validation_full.txt) | Report from the full chunk-based validation run |
 
 ## Repository structure
 
@@ -53,7 +54,7 @@ spotify-knowledge-graph/
 ├── shacl/
 │   └── shapes.ttl        # SHACL application profile
 ├── src/
-│   └── pipeline.py       # RDF conversion pipeline
+│   └── pipeline.py       # RDF conversion and validation pipeline
 ├── test_graph.py         # Graph statistics check
 ├── requirements.txt
 ├── LICENSE
@@ -73,9 +74,15 @@ pip install -r requirements.txt
 
 ## Running the pipeline
 
+### 1. Download the source dataset
+
 1. Download the source dataset from [Zenodo](https://zenodo.org/records/11453410).
 2. Extract the CSV file.
-3. Run the pipeline, providing the path to the downloaded CSV:
+3. Place it in the project directory or note its location.
+
+### 2. Generate the RDF dataset
+
+Run the pipeline, providing the path to the downloaded CSV:
 
 ```bash
 python src/pipeline.py --input path/to/tracks.csv --output data/spotify_kg.nt
@@ -88,11 +95,11 @@ The pipeline:
 - Generates stable resource IRIs.
 - Applies data cleaning and datatype conversion.
 - Creates links between resources and reconciles supported market identifiers with Wikidata.
-- Validates the generated RDF against the project's SHACL shapes.
+- Optionally validates each processed chunk against the project's SHACL shapes.
 
-The output is serialized in N-Triples format.
+The output is serialized in N-Triples format. The complete generated RDF dataset can be retained as a single output file.
 
-### Pipeline options
+### 3. Pipeline options
 
 | Argument | Description |
 |---|---|
@@ -100,13 +107,43 @@ The output is serialized in N-Triples format.
 | `--output` | Output RDF file (`.nt` or `.nt.gz`) |
 | `--shapes` | Path to the SHACL shapes file |
 | `--ontology` | Path to the custom ontology |
-| `--chunk-size` | Number of CSV rows processed per chunk |
+| `--chunk-size` | Number of CSV rows processed per chunk (default: 5,000) |
 | `--limit` | Optional limit on the number of source rows processed |
-| `--validate-limit` | Number of rows to validate; defaults to 10,000 |
+| `--validate-limit` | Maximum number of rows validated during normal RDF generation (default: 10,000) |
+| `--validate-only` | Validates all CSV chunks without generating or modifying an RDF output file |
 
-To validate all converted rows, use `--validate-limit -1`. This may require considerably more processing resources.
+### 4. Validate the complete dataset
 
-The pipeline writes processing issues to `logs/issues.log` and the SHACL validation report to `logs/shacl_report.txt`.
+The pipeline provides a validation-only mode to validate the complete source dataset in manageable chunks, independently of RDF generation.
+
+Run:
+
+```bash
+python src/pipeline.py --input path/to/tracks.csv --validate-only --chunk-size 5000 --report-out logs/shacl_validation_full.txt
+```
+
+This mode:
+
+- Reads the source CSV in chunks.
+- Reconstructs the RDF representation of each chunk in memory.
+- Validates each chunk against the project's SHACL shapes and custom ontology.
+- Continues processing subsequent chunks even if a validation failure occurs.
+- Produces an aggregated validation report.
+- Does not generate, overwrite or modify the RDF output file.
+
+The validation report is written to `logs/shacl_validation_full.txt` by default if the corresponding argument is supplied as above.
+
+A successful full validation run reports that all processed chunks conform to the SHACL shapes.
+
+### 5. Processing and validation reports
+
+The pipeline writes processing issues, such as invalid or unsupported source values, to:
+
+`logs/issues.log`
+
+SHACL validation reports are written to the path specified by `--report-out`.
+
+The full validation report documents the number of processed rows, the number of validated rows, the number of validated chunks and the overall validation result.
 
 ## Validation
 
@@ -114,13 +151,13 @@ The generated RDF is validated using [pySHACL](https://github.com/RDFLib/pySHACL
 
 The shapes define constraints for dataset metadata, tracks, artists, albums, genres, chart entries and markets. These include required properties, datatype restrictions, cardinality constraints and value ranges.
 
-Validation results are written to `logs/shacl_report.txt`.
+To accommodate the size of the source dataset, full validation is performed in chunks rather than loading the entire RDF graph into memory at once. The validation-only mode allows the complete dataset to be checked without modifying the generated RDF output.
 
 ## Source dataset
 
 **Almost a Million Spotify Tracks**
 
-Zenodo: https://zenodo.org/records/11453410
+[Zenodo record](https://zenodo.org/records/11453410)
 
 The source dataset is used as the basis for the RDF conversion. Refer to its Zenodo record for its original description and licensing information.
 
